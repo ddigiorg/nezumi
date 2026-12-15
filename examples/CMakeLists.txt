@@ -17,7 +17,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples/bin)
 #
 # Each example:
 #   - Links against the engine (Nezumi::Engine)
-#   - Gets assets/ copied next to its executable
+#   - Gets assets/ copied next to its executable (native), or packed into a
+#     web export <NAME>.html/.js/.wasm/.data (Emscripten)
 #
 # No DLLs need copying: SDL3 and FreeType are linked statically.
 # ------------------------------------------------------------------------------
@@ -33,7 +34,7 @@ function(add_example EXAMPLE_NAME)
     add_executable(${EXAMPLE_NAME} ${EXAMPLE_SOURCE})
     target_link_libraries(${EXAMPLE_NAME} PRIVATE Nezumi::Engine)
 
-    nezumi_copy_assets(${EXAMPLE_NAME})
+    nezumi_add_web_export(${EXAMPLE_NAME} TITLE "Nezumi: ${EXAMPLE_NAME}")
 endfunction()
 
 # ------------------------------------------------------------------------------
