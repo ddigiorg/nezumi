@@ -12,7 +12,7 @@
 #include "Nezumi/RHI/Texture/TextureType.hpp"
 #include "Nezumi/RHI/Texture/TextureUsageFlags.hpp"
 #include <cstdint>
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <string>
 
 namespace Nezumi::RHI::GL {

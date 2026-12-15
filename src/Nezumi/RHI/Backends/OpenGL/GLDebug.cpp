@@ -3,11 +3,21 @@
 // =============================================================================
 #include "Nezumi/RHI/Backends/OpenGL/GLDebug.hpp"
 
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 
 #include "Nezumi/Logger/Logger.hpp"
 
 namespace Nezumi::RHI::GL {
+
+// WebGL has no KHR_debug (the browser's own console reports GL errors), so
+// the web build has nothing to enable; GLContext never selects it.
+#if NEZUMI_RHI_GLES
+
+void enable_debug_output(Logger& logger) {
+    logger.warn("GL debug output isn't available on the web");
+}
+
+#else
 
 namespace {
 
@@ -84,5 +94,7 @@ void enable_debug_output(Logger& logger) {
     glDebugMessageControl(GL_DEBUG_SOURCE_SHADER_COMPILER, GL_DONT_CARE,
                           GL_DONT_CARE, 0, nullptr, GL_FALSE);
 }
+
+#endif // NEZUMI_RHI_GLES
 
 } // namespace Nezumi::RHI::GL

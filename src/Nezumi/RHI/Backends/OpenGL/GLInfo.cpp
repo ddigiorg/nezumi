@@ -8,7 +8,7 @@
 #include "Nezumi/RHI/Backends/OpenGL/GLLimits.hpp"
 #include <algorithm>
 #include <cstdint>
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <string>
 
 namespace Nezumi::RHI::GL {
@@ -31,7 +31,11 @@ std::uint32_t get_uint(GLenum name) {
 DeviceInfo query_device_info() {
     DeviceInfo info;
 
+#if NEZUMI_RHI_GLES
+    info.api_name    = "OpenGL ES (WebGL2)";
+#else
     info.api_name    = "OpenGL";
+#endif
     info.api_version = get_string(GL_VERSION);
     info.device_name = get_string(GL_RENDERER);
 
@@ -56,7 +60,7 @@ DeviceInfo query_device_info() {
 
     // Anisotropic filtering is core in 4.6 and an extension before that,
     // supported by practically every desktop driver.
-    if (GLAD_GL_ARB_texture_filter_anisotropic || GLAD_GL_EXT_texture_filter_anisotropic) {
+    if (gl_extensions().anisotropic) {
         GLfloat anisotropy = 1.0f;
         glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &anisotropy);
         info.max_sampler_anisotropy = anisotropy;
@@ -69,12 +73,14 @@ DeviceInfo query_device_info() {
 
     // BC4 (RGTC) is core in 3.0. BC7 (BPTC) is core in 4.2 and
     // GL_ARB_texture_compression_bptc before; macOS's 4.1 lacks it.
-    info.supports_bc4 = true;
-    info.supports_bc7 = GLAD_GL_ARB_texture_compression_bptc != 0;
+    // On the web both are extensions (EXT_texture_compression_rgtc / _bptc),
+    // and BC7 is missing on most phones.
+    info.supports_bc4 = gl_extensions().rgtc;
+    info.supports_bc7 = gl_extensions().bptc;
 
     // GLContext sets glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE) when the
     // driver has it (core in 4.5, GL_ARB_clip_control before).
-    info.clip_depth_zero_to_one = GLAD_GL_ARB_clip_control != 0;
+    info.clip_depth_zero_to_one = gl_extensions().clip_control;
 
     return info;
 }
@@ -82,7 +88,14 @@ DeviceInfo query_device_info() {
 GLBindingLimits query_binding_limits() {
     GLBindingLimits limits;
     limits.uniform_buffers = get_uint(GL_MAX_UNIFORM_BUFFER_BINDINGS);
+#if NEZUMI_RHI_GLES
+    // A texture bound at or past the fragment stage's unit count is
+    // unusable there even when the combined limit is higher (WebGL2 only
+    // promises 16 per stage, and the engine samples in fragment shaders).
+    limits.texture_units   = get_uint(GL_MAX_TEXTURE_IMAGE_UNITS);
+#else
     limits.texture_units   = get_uint(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+#endif
     return limits;
 }
 
