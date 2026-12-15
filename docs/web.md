@@ -40,6 +40,11 @@ python3 tools/serve-web.py .build/web-release/examples/bin
 It prints one URL per page (default `http://127.0.0.1:8080/`). Caching is
 disabled so rebuilds show up on reload.
 
+To smoke-test every example in headless Chromium (page errors, console errors,
+WebGL warnings, blank screenshots, stalled frames, resize and HiDPI), run
+`node tools/test-web.mjs --dir .build/web-release/examples/bin` (needs the
+`playwright` npm package; add `--hidpi`, `--shots <dir>`, or example names).
+
 ## 4. Export for itch.io
 
 ```sh
@@ -94,6 +99,12 @@ exception, no WebGL2) and a "click to focus" prompt for keyboard input. Pass
   isolation headers are needed. Do not rely on `std::thread`.
 - The main loop is driven by the browser (`requestAnimationFrame`), not a
   blocking loop; the browser, not the engine, paces frames.
+- Call `Engine::run` directly from `main()`: it never returns on the web, and
+  every C++ frame above it that has a destructor to run (an object in a
+  caller of a helper function that calls `run`) would destroy that object
+  before the first frame. The Engine and game living in the function that
+  calls `run` (with or without try/catch) are safe, because `run` is nothrow.
+- The page title becomes `EngineConfig::window.title` once the game starts.
 - Files are read from the preloaded read-only `/assets` pack. Writes go to an
   in-memory file system and are lost on reload; there is no synchronous
   access to the user's disk.
