@@ -4,7 +4,9 @@
 
 #include "Nezumi/Core/Clock.hpp"
 #include <algorithm> // std::min
+#ifndef __EMSCRIPTEN__
 #include <thread>    // std::this_thread
+#endif
 
 namespace Nezumi {
 
@@ -52,6 +54,13 @@ bool Clock::should_update() {
 }
 
 void Clock::wait_until_next_tick() {
+#ifdef __EMSCRIPTEN__
+    // The browser paces frames with requestAnimationFrame, and sleeping would
+    // freeze the page (there is one thread). The accumulator (clamped in
+    // begin(), so a tab that was hidden and resumed cannot cause a flood of
+    // catch-up ticks) turns the irregular frame times into fixed ticks.
+    return;
+#else
     const float remaining = FIXED_TIMESTEP_ - accumulator_;
     if (remaining <= 0.0f) return; // A tick is already due, don't sleep
 
@@ -59,6 +68,7 @@ void Clock::wait_until_next_tick() {
     const auto deadline = time_curr_ + duration_cast<ChronoClock_::duration>(
                                        duration<float>(remaining));
     std::this_thread::sleep_until(deadline);
+#endif
 }
 
 } // namespace Nezumi

@@ -101,7 +101,8 @@ private:
 
     bool require_pass_(const char* function);
 
-    bool prepare_draw_(ReplayState& state, const char* draw, std::uint32_t first_instance);
+    bool prepare_draw_(ReplayState& state, const char* draw, std::uint32_t first_instance,
+                       std::int32_t base_vertex = 0);
 
     cmd::StringRef store_string_(std::string_view text);
 

@@ -16,7 +16,7 @@
 #include "Nezumi/RHI/Backends/OpenGL/GLLimits.hpp"
 #include "Nezumi/RHI/Backends/OpenGL/GLRenderPipeline.hpp"
 #include <array>
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 
 namespace Nezumi::RHI::GL {
 

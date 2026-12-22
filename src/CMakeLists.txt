@@ -55,6 +55,7 @@ target_compile_options(nezumi_core PRIVATE ${NEZUMI_WARNINGS})
 target_link_libraries(nezumi_core
     PUBLIC
         SDL3::SDL3
+        nezumi_web_options   # defines/link flags on Emscripten, empty natively
 )
 
 # ------------------------------------------------------------------------------
@@ -68,6 +69,7 @@ add_library(nezumi_logger STATIC
 target_compile_features(nezumi_logger PUBLIC cxx_std_20)
 target_include_directories(nezumi_logger PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nezumi_logger PRIVATE ${NEZUMI_WARNINGS})
+target_link_libraries(nezumi_logger PUBLIC nezumi_web_options)
 
 # ------------------------------------------------------------------------------
 # Input
@@ -121,9 +123,13 @@ target_link_libraries(nezumi_rhi
         nezumi_core
         nezumi_logger
     PRIVATE
-        nezumi_glad
         SDL3::SDL3
 )
+
+# Desktop GL loads its functions through glad; WebGL2 uses <GLES3/gl3.h>.
+if(NOT EMSCRIPTEN)
+    target_link_libraries(nezumi_rhi PRIVATE nezumi_glad)
+endif()
 
 # ------------------------------------------------------------------------------
 # Render

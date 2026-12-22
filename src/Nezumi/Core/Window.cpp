@@ -123,6 +123,19 @@ void Window::init_sdl_(
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE,       "0");
 
+#ifdef __EMSCRIPTEN__
+    // The page's <canvas id="canvas"> is the window. Size it with CSS (the
+    // shell fills the browser window) and SDL follows it, sending
+    // SDL_EVENT_WINDOW_RESIZED. SDL_WINDOW_FILL_DOCUMENT is avoided on purpose:
+    // it hides every other element of the page (loading bar, error overlay).
+    // Keys are bound to the browser window, the SDL default.
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR, "#canvas");
+
+    // SDL's asyncify path (emscripten_sleep in SDL_Delay and message boxes)
+    // is not linked in; make sure it is never taken
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+#endif
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(
             std::string("SDL_Init failed: ") + SDL_GetError());
@@ -161,6 +174,22 @@ void Window::init_sdl_(
 
     width_  = config.width;
     height_ = config.height;
+
+#ifdef __EMSCRIPTEN__
+    // A CSS-sized canvas overrides the requested size. Take the size SDL
+    // settled on, and apply it once so the canvas drawing buffer matches it
+    // (times the device pixel ratio) before the first frame; later changes
+    // arrive as resize events.
+    {
+        int w = 0, h = 0;
+        if (SDL_GetWindowSize(window_, &w, &h) && w > 0 && h > 0) {
+            SDL_SetWindowSize(window_, w, h);
+            width_  = w;
+            height_ = h;
+        }
+    }
+#endif
+
     high_pixel_density_ = config.high_pixel_density;
 }
 

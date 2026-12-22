@@ -20,6 +20,16 @@ include(FetchContent)
 # that adds Nezumi with add_subdirectory or FetchContent.
 function(nezumi_fetch_dependencies)
 
+    # Web builds: every translation unit, dependencies included, must be
+    # compiled with the same exception model or linking fails. The engine
+    # uses try/catch, so use WebAssembly native exceptions (-fwasm-exceptions)
+    # everywhere. Directory-scoped options are inherited by the dependencies
+    # added below.
+    if(EMSCRIPTEN)
+        add_compile_options(-fwasm-exceptions)
+        add_link_options(-fwasm-exceptions)
+    endif()
+
     # Third-party code is always built as static libraries. This removes the
     # need to copy DLLs next to executables and keeps Debug and Release builds
     # self-contained.
@@ -170,11 +180,42 @@ endif()
 
 set(NEZUMI_GLAD_DIR "${CMAKE_CURRENT_LIST_DIR}/../thirdparty/glad")
 
-find_package(OpenGL REQUIRED)
+# Desktop only. The web backend uses Emscripten's own <GLES3/gl3.h> (WebGL2),
+# so there is no system OpenGL to find and glad is not built at all.
+if(NOT EMSCRIPTEN)
+    find_package(OpenGL REQUIRED)
 
-add_library(nezumi_glad STATIC "${NEZUMI_GLAD_DIR}/src/gl.c")
-target_include_directories(nezumi_glad SYSTEM PUBLIC "${NEZUMI_GLAD_DIR}/include")
-target_link_libraries(nezumi_glad PRIVATE OpenGL::GL)
+    add_library(nezumi_glad STATIC "${NEZUMI_GLAD_DIR}/src/gl.c")
+    target_include_directories(nezumi_glad SYSTEM PUBLIC "${NEZUMI_GLAD_DIR}/include")
+    target_link_libraries(nezumi_glad PRIVATE OpenGL::GL)
+endif()
+
+# ------------------------------------------------------------------------------
+# Web options (Emscripten only)
+#
+# Linked PUBLIC by nezumi_core, so every game that links the engine gets the
+# WebAssembly link settings. See docs/web.md.
+# ------------------------------------------------------------------------------
+
+add_library(nezumi_web_options INTERFACE)
+if(EMSCRIPTEN)
+    target_compile_definitions(nezumi_web_options INTERFACE NEZUMI_PLATFORM_WEB=1 NEZUMI_GL_ES=1)
+    target_compile_options(nezumi_web_options INTERFACE -fwasm-exceptions)
+    target_link_options(nezumi_web_options INTERFACE
+        -fwasm-exceptions
+        -sUSE_WEBGL2=1
+        -sMIN_WEBGL_VERSION=2
+        -sMAX_WEBGL_VERSION=2
+        -sALLOW_MEMORY_GROWTH=1
+        -sINITIAL_MEMORY=64MB
+        -sSTACK_SIZE=1MB
+        -sEXIT_RUNTIME=0
+        -sFORCE_FILESYSTEM=1
+        "$<$<CONFIG:Debug>:-sASSERTIONS=1>"
+        "$<$<NOT:$<CONFIG:Debug>>:-O3>"
+    )
+    target_compile_options(nezumi_web_options INTERFACE "$<$<NOT:$<CONFIG:Debug>>:-O3>")
+endif()
 
 # ------------------------------------------------------------------------------
 # stb

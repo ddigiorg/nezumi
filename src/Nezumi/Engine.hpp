@@ -26,6 +26,16 @@ namespace Nezumi {
 
 class IApplication;
 
+// On the web, Engine::run hands control to the browser by throwing out of
+// main(); it must be nothrow so that main() has no cleanup pad that would
+// destroy the engine and the game on the way (see Engine.cpp). Native
+// behaviour (exceptions out of run) is unchanged.
+#ifdef __EMSCRIPTEN__
+#define NEZUMI_RUN_NOTHROW [[gnu::nothrow]]
+#else
+#define NEZUMI_RUN_NOTHROW
+#endif
+
 class Engine {
 public:
 
@@ -46,7 +56,10 @@ public:
     // Control
     // -------------------------------------------------------------------------
 
-    int run(IApplication& game);
+    // Runs the game until it exits and returns the exit code.
+    // On the web it returns only if on_init fails: otherwise the browser
+    // drives the loop (requestAnimationFrame) and this does not return.
+    NEZUMI_RUN_NOTHROW int run(IApplication& game);
 
     // TODO
     // void exit();
@@ -113,6 +126,13 @@ private:
     void run_draw_(IApplication& app);
     void run_exit_(IApplication& app);
 
+    // One iteration of the main loop; false once the game wants to exit
+    bool step_frame_(IApplication& app);
+#ifdef __EMSCRIPTEN__
+    bool run_web_init_(IApplication& app);
+    static void web_frame_(void* self);
+#endif
+
     // -------------------------------------------------------------------------
     // Members
     // -------------------------------------------------------------------------
@@ -143,6 +163,10 @@ private:
     EventListenerID on_escape_ = {};
 
     LoopStats stats_ = {};
+
+#ifdef __EMSCRIPTEN__
+    IApplication* web_app_ = nullptr; // the loop callback has no other way to reach it
+#endif
 
     bool is_running_ = false;
     bool is_paused_  = false;

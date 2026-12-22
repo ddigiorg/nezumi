@@ -9,7 +9,7 @@
 #include "Nezumi/Object/SlotMap.hpp"
 #include "Nezumi/RHI/Shader/ShaderHandle.hpp"
 #include "Nezumi/RHI/Shader/ShaderStageFlags.hpp"
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <string>
 
 namespace Nezumi::RHI::GL {

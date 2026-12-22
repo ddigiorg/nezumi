@@ -20,9 +20,9 @@ namespace {
 
 // Tells the driver the listed attachments of the bound draw framebuffer
 // needn't be kept. Only a hint, so skipped without GL_ARB_invalidate_subdata
-// (core in 4.3).
+// (core in 4.3, and in ES 3.0).
 void invalidate(const GLenum* attachments, GLsizei count) {
-    if (count > 0 && GLAD_GL_ARB_invalidate_subdata) {
+    if (count > 0 && gl_extensions().invalidate_subdata) {
         glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, count, attachments);
     }
 }
@@ -68,6 +68,10 @@ struct GLCommandEncoder::ReplayState {
     // the draws below).
     std::uint32_t bound_first_instance = 0;
 
+    // Likewise the base vertex per-vertex attributes were pointed at, when
+    // the backend has to emulate it (see replay_(cmd::DrawIndexed)).
+    std::int32_t  bound_base_vertex = 0;
+
     // Layout of the bind group bound at each index (null: none, or disturbed
     // by a pipeline switch), and the layouts of the last pipeline bound.
     // GL doesn't need these; they enforce the RHI's compatibility rule so
@@ -83,6 +87,7 @@ struct GLCommandEncoder::ReplayState {
         index_offset = 0;
         vertex_bindings_dirty = true;
         bound_first_instance  = 0;
+        bound_base_vertex     = 0;
         bound_layouts.fill({});
         pipeline_layouts.fill({});
         have_pipeline_layouts = false;
@@ -343,19 +348,21 @@ void GLCommandEncoder::replay_(
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
 
-    if (state.device.debug() && GLAD_GL_KHR_debug && c.name.length > 0) {
+#if !NEZUMI_RHI_GLES
+    if (state.device.debug() && gl_extensions().khr_debug && c.name.length > 0) {
         glPushDebugGroup(
             GL_DEBUG_SOURCE_APPLICATION, 0,
             static_cast<GLsizei>(c.name.length), view_(c.name).data()
         );
         state.pass_group = true;
     }
+#endif
 
     // Every pass starts with viewport and scissor covering the whole target
     // (see CommandEncoder.hpp). The scissor test stays enabled; a full-size
     // scissor rect is the same as no scissor.
     glViewport(0, 0, width, height);
-    glDepthRange(0.0, 1.0);
+    gl_set_depth_range(0.0f, 1.0f);
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, 0, width, height);
 
@@ -374,7 +381,7 @@ void GLCommandEncoder::replay_(
                     a.clear_color.r, a.clear_color.g,
                     a.clear_color.b, a.clear_color.a
                 };
-                glColorMaski(i, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                gl_set_color_mask(i, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 glClearBufferfv(GL_COLOR, static_cast<GLint>(i), rgba);
                 break;
             }
@@ -450,7 +457,9 @@ void GLCommandEncoder::replay_(const cmd::EndRenderPass&, ReplayState& state) {
         invalidate(discard, discard_count);   // state.fbo is still bound
     }
 
+#if !NEZUMI_RHI_GLES
     if (state.pass_group) glPopDebugGroup();
+#endif
 
     state.pass       = nullptr;
     state.fbo        = 0;
@@ -651,7 +660,8 @@ void GLCommandEncoder::replay_(
 bool GLCommandEncoder::prepare_draw_(
     ReplayState& state,
     const char* draw,
-    std::uint32_t first_instance
+    std::uint32_t first_instance,
+    std::int32_t base_vertex
 ) {
     if (!state.pipeline) {
         logger_.error("{}: no valid pipeline is set", draw);
@@ -668,7 +678,8 @@ bool GLCommandEncoder::prepare_draw_(
         }
     }
 
-    if (!state.vertex_bindings_dirty && first_instance == state.bound_first_instance) return true;
+    if (!state.vertex_bindings_dirty && first_instance == state.bound_first_instance
+        && base_vertex == state.bound_base_vertex) return true;
 
     for (std::uint32_t slot = 0; slot < pipeline.vertex_buffer_count; ++slot) {
         const auto&     binding = state.vertex_buffers[slot];
@@ -681,16 +692,27 @@ bool GLCommandEncoder::prepare_draw_(
 
         // GL 3.3 has no base instance (glDraw*BaseInstance is 4.2), so
         // per-instance attributes start first_instance elements further in.
+        //
+        // Likewise base vertex (glDrawElementsInstancedBaseVertex is 3.2, and
+        // missing from ES 3.0 / WebGL2): per-vertex attributes start
+        // base_vertex vertices further in. Always 0 where the draw call
+        // handles it itself.
         const GLVertexSlot& layout = pipeline.vertex_slots[slot];
-        const std::uint64_t base   = binding.offset + (layout.per_instance
-            ? std::uint64_t{first_instance} * static_cast<std::uint64_t>(layout.stride)
-            : 0u);
+        const std::int64_t  stride = layout.stride;
+        const std::int64_t  base   = static_cast<std::int64_t>(binding.offset) + (layout.per_instance
+            ? std::int64_t{first_instance} * stride
+            : std::int64_t{base_vertex} * stride);
 
         glBindBuffer(GL_ARRAY_BUFFER, buffer->id);
         for (std::uint32_t i = 0; i < layout.attribute_count; ++i) {
             const GLVertexAttribute& a = pipeline.attributes[layout.first_attribute + i];
-            const auto* pointer = reinterpret_cast<const void*>(
-                static_cast<std::uintptr_t>(base + a.offset));
+            const std::int64_t address = base + a.offset;
+            if (address < 0) {
+                logger_.error("{}: base vertex {} puts vertex buffer slot {} before the start of its buffer",
+                              draw, base_vertex, slot);
+                return false;
+            }
+            const auto* pointer = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(address));
 
             if (a.integer) {
                 glVertexAttribIPointer(a.location, a.size, a.type, layout.stride, pointer);
@@ -702,6 +724,7 @@ bool GLCommandEncoder::prepare_draw_(
 
     state.vertex_bindings_dirty = false;
     state.bound_first_instance  = first_instance;
+    state.bound_base_vertex     = base_vertex;
     return true;
 }
 
@@ -727,7 +750,16 @@ void GLCommandEncoder::replay_(const cmd::Draw& c, ReplayState& state) {
 }
 
 void GLCommandEncoder::replay_(const cmd::DrawIndexed& c, ReplayState& state) {
+#if NEZUMI_RHI_GLES
+    // WebGL2 has no glDrawElementsInstancedBaseVertex. With the
+    // WEBGL_draw_instanced_base_vertex_base_instance extension the draw call
+    // takes it; without, the vertex attributes are re-pointed instead.
+    const bool emulate_base_vertex = !gl_extensions().base_vertex;
+    if (!prepare_draw_(state, "draw_indexed", c.first_instance,
+                       emulate_base_vertex ? c.vertex_offset : 0)) return;
+#else
     if (!prepare_draw_(state, "draw_indexed", c.first_instance)) return;
+#endif
 
     const GLBuffer* indices = state.device.buffers().get(state.index_buffer);
     if (!indices) {
@@ -743,14 +775,39 @@ void GLCommandEncoder::replay_(const cmd::DrawIndexed& c, ReplayState& state) {
                                     + std::uint64_t{c.first_index}
                                     * index_size(state.index_format);
 
+    const void* const offset = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(byte_offset));
+
+#if NEZUMI_RHI_GLES
+    if (gl_extensions().base_vertex) {
+        // base instance 0: first_instance is handled by prepare_draw_
+        glDrawElementsInstancedBaseVertexBaseInstanceWEBGL(
+            state.pipeline->topology,
+            static_cast<GLsizei>(c.index_count),
+            to_gl_index_type(state.index_format),
+            offset,
+            static_cast<GLsizei>(c.instance_count),
+            c.vertex_offset,
+            0
+        );
+    } else {
+        glDrawElementsInstanced(
+            state.pipeline->topology,
+            static_cast<GLsizei>(c.index_count),
+            to_gl_index_type(state.index_format),
+            offset,
+            static_cast<GLsizei>(c.instance_count)
+        );
+    }
+#else
     glDrawElementsInstancedBaseVertex(
         state.pipeline->topology,
         static_cast<GLsizei>(c.index_count),
         to_gl_index_type(state.index_format),
-        reinterpret_cast<const void*>(static_cast<std::uintptr_t>(byte_offset)),
+        offset,
         static_cast<GLsizei>(c.instance_count),
         c.vertex_offset
     );
+#endif
 }
 
 // =============================================================================
@@ -769,7 +826,7 @@ void GLCommandEncoder::replay_(const cmd::SetViewport& c, ReplayState& state) {
         static_cast<GLint>(v.x), static_cast<GLint>(y),
         static_cast<GLsizei>(v.width), static_cast<GLsizei>(v.height)
     );
-    glDepthRange(v.min_depth, v.max_depth);
+    gl_set_depth_range(v.min_depth, v.max_depth);
 }
 
 void GLCommandEncoder::replay_(const cmd::SetScissor& c, ReplayState& state) {
@@ -797,17 +854,25 @@ void GLCommandEncoder::replay_(
     const cmd::PushDebugGroup& c,
     ReplayState& state)
 {
-    if (!state.device.debug() || !GLAD_GL_KHR_debug) return;
+#if NEZUMI_RHI_GLES
+    (void)c; (void)state;   // no KHR_debug on the web
+#else
+    if (!state.device.debug() || !gl_extensions().khr_debug) return;
     glPushDebugGroup(
         GL_DEBUG_SOURCE_APPLICATION, 0,
         static_cast<GLsizei>(c.label.length),
         view_(c.label).data()
     );
+#endif
 }
 
 void GLCommandEncoder::replay_(const cmd::PopDebugGroup&, ReplayState& state) {
-    if (!state.device.debug() || !GLAD_GL_KHR_debug) return;
+#if NEZUMI_RHI_GLES
+    (void)state;
+#else
+    if (!state.device.debug() || !gl_extensions().khr_debug) return;
     glPopDebugGroup();
+#endif
 }
 
 // =============================================================================

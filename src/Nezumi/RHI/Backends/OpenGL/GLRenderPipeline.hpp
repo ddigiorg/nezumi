@@ -15,7 +15,7 @@
 #include "Nezumi/RHI/Pipeline/RenderPipelineHandle.hpp"
 #include <array>
 #include <cstdint>
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <string>
 #include <vector>
 

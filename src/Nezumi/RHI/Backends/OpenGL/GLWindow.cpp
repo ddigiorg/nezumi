@@ -6,7 +6,7 @@
 
 #include "Nezumi/RHI/Backends/OpenGL/GLLimits.hpp"
 
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <SDL3/SDL.h>
 
 namespace Nezumi::RHI::GL {
@@ -14,7 +14,12 @@ namespace Nezumi::RHI::GL {
 std::uint64_t prepare_sdl_window(bool debug) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, REQUIRED_MAJOR);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, REQUIRED_MINOR);
+#if NEZUMI_RHI_GLES
+    // SDL maps an ES 3.x request to a WebGL2 context.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,  SDL_GL_CONTEXT_PROFILE_ES);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,  SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
 
     // macOS only creates core profiles 3.2+ as forward-compatible contexts.
     int flags = debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0;
@@ -29,6 +34,13 @@ std::uint64_t prepare_sdl_window(bool debug) {
     // so the window doesn't need its own.
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,   0);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+
+#if NEZUMI_RHI_GLES
+    // A canvas with an alpha channel is composited with the page, so any
+    // frame whose alpha isn't 1 would show the page through it. The canvas
+    // only needs RGB.
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+#endif
 
     return SDL_WINDOW_OPENGL;
 }

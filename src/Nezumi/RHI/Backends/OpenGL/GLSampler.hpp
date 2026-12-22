@@ -9,7 +9,7 @@
 #pragma once
 #include "Nezumi/Object/SlotMap.hpp"
 #include "Nezumi/RHI/Sampler/SamplerHandle.hpp"
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <string>
 
 namespace Nezumi::RHI::GL {

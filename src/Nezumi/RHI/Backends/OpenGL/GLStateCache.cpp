@@ -50,11 +50,12 @@ void GLStateCache::apply(const GLRenderPipelineState& state) {
     // GL 3.3 enables blending per target but has one blend function for all
     // of them (glBlendFuncSeparatei is 4.0). GLDevice rejects pipelines whose
     // enabled targets disagree, so the first enabled target's function is
-    // the pipeline's.
+    // the pipeline's. On the web even enabling and the color mask are shared
+    // (see gl_set_blend_enabled).
     for (std::uint32_t i = 0; i < state.color_target_count; ++i) {
         const GLBlendTarget& blend = state.blend[i];
         if (!blend_valid_[i] || blend_[i].enabled != blend.enabled) {
-            if (blend.enabled) glEnablei(GL_BLEND, i); else glDisablei(GL_BLEND, i);
+            gl_set_blend_enabled(i, blend.enabled);
             blend_[i].enabled = blend.enabled;
             blend_valid_[i]   = true;
         }
@@ -68,7 +69,7 @@ void GLStateCache::apply(const GLRenderPipelineState& state) {
 
         const GLColorMask& mask = state.color_mask[i];
         if (!mask_valid_[i] || color_mask_[i] != mask) {
-            glColorMaski(i, mask.r, mask.g, mask.b, mask.a);
+            gl_set_color_mask(i, mask.r, mask.g, mask.b, mask.a);
             color_mask_[i] = mask;
             mask_valid_[i] = true;
         }
