@@ -12,6 +12,15 @@
 #include "Nezumi/Input/ScanCode.hpp"
 #include <memory> // make_unique
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+// emscripten_set_main_loop_arg, declared nothrow. See Engine::run.
+extern "C" void nezumi_set_main_loop_arg(
+    em_arg_callback_func func, void* arg, int fps, int simulate_infinite_loop
+) __attribute__((nothrow)) __asm__("emscripten_set_main_loop_arg");
+#endif
+
 namespace Nezumi {
 
 // -----------------------------------------------------------------------------
@@ -198,7 +207,12 @@ void Engine::setup_events_() {
         }
     );
 
-    // Register escape event: pressing escape key exits
+    // Register escape event: pressing escape key exits.
+    //
+    // Ignored in the browser: Escape is how the player leaves fullscreen
+    // (the key press reaches the page too), and it would kill the game with
+    // no way to restart it short of reloading the page.
+#ifndef __EMSCRIPTEN__
     if (config_.escape_exits) {
         on_escape_ = event_bus_->subscribe<OnKeyDown>(
             [this](const OnKeyDown& e) {
@@ -206,6 +220,7 @@ void Engine::setup_events_() {
             }
         );
     }
+#endif
 }
 
 // -----------------------------------------------------------------------------
@@ -257,6 +272,111 @@ void Engine::run_exit_(IApplication& app) {
     event_bus_->dispatch(OnGameExited{});
 }
 
+bool Engine::step_frame_(IApplication& app) {
+    clock_->begin(!is_paused_);
+    event_pump_->poll_events();
+
+    bool ticked = false;
+    while (clock_->should_update()) {
+        run_tick_(app);
+        ticked = true;
+    }
+
+    if (config_.enable_graphics || ticked) {
+        run_draw_(app);
+    }
+
+    clock_->wait_until_next_tick();
+
+    return is_running_;
+}
+
+#ifdef __EMSCRIPTEN__
+
+// -----------------------------------------------------------------------------
+// Browser main loop
+//
+// A page cannot be blocked: the browser must regain control after every frame
+// to paint and deliver input. So instead of a while-loop, the engine hands
+// step_frame_ to requestAnimationFrame (emscripten_set_main_loop_arg with fps 0,
+// which also paces the game to the display refresh, so Clock never sleeps).
+//
+// Lifetime of main()'s locals (Engine, the application):
+//
+//   emscripten_set_main_loop_arg(..., simulate_infinite_loop = true) never
+//   returns; it throws the JS exception 'unwind' to get back to the browser's
+//   event loop (Emscripten 7.0.5; with EXIT_RUNTIME=0 the runtime stays alive
+//   and the C++ stack memory is left as it is). With -fwasm-exceptions, though,
+//   every C++ cleanup pad on the way catches that foreign exception, runs its
+//   destructors, and rethrows. Measured, with a local struct in main():
+//   its destructor runs before the first frame. That would destroy the Engine
+//   and the game that the loop is about to use.
+//
+//   The fix is to make sure no frame between the throw and JS has a cleanup
+//   pad: the call is declared nothrow (nezumi_set_main_loop_arg above), and so
+//   is Engine::run (NEZUMI_RUN_NOTHROW in Engine.hpp), so main() has no
+//   landing pad for it either. A nothrow function must not contain try/catch,
+//   hence everything that can throw lives in run_web_init_ and in the frame
+//   callback. The result: main() is abandoned in place, exactly as with
+//   -fexceptions, and Engine and the game stay valid until the page closes.
+//
+//   When the game exits there is nothing to return to; the engine is
+//   deliberately never destroyed (its destructor would not matter: the
+//   process ends with the page). The canvas keeps the last frame.
+// -----------------------------------------------------------------------------
+
+void Engine::web_frame_(void* self_ptr) {
+    Engine& self = *static_cast<Engine*>(self_ptr);
+
+    bool keep_going = false;
+    try {
+        keep_going = self.step_frame_(*self.web_app_);
+    }
+    catch (const std::exception& e) {
+        self.logger_->error("Unhandled exception in frame: {}", e.what());
+    }
+    catch (...) {
+        self.logger_->error("Unhandled unknown exception in frame");
+    }
+
+    if (!keep_going) {
+        emscripten_cancel_main_loop();
+        try { self.run_exit_(*self.web_app_); }
+        catch (...) { self.logger_->error("Application on_exit failed"); }
+        self.logger_->info("Game exited");
+    }
+}
+
+bool Engine::run_web_init_(IApplication& app) {
+    try {
+        run_init_(app);
+    }
+    catch (const std::exception& e) {
+        logger_->error("Application on_init failed: {}", e.what());
+        return false;
+    }
+    catch (...) {
+        logger_->error("Application on_init failed");
+        return false;
+    }
+
+    is_running_ = true;
+    clock_->reset();
+    return true;
+}
+
+NEZUMI_RUN_NOTHROW int Engine::run(IApplication& app) {
+    if (!run_web_init_(app)) return 1;
+
+    web_app_ = &app;
+
+    // Does not return (throws 'unwind', passing through no cleanup pads)
+    nezumi_set_main_loop_arg(&Engine::web_frame_, this, 0, 1);
+    return 0;
+}
+
+#else
+
 int Engine::run(IApplication& app) {
     // TODO: handle engine pauses effectively
 
@@ -265,25 +385,12 @@ int Engine::run(IApplication& app) {
     is_running_ = true;
     clock_->reset();
 
-    while (is_running_) {
-        clock_->begin(!is_paused_);
-        event_pump_->poll_events();
-
-        bool ticked = false;
-        while (clock_->should_update()) {
-            run_tick_(app);
-            ticked = true;
-        }
-
-        if (config_.enable_graphics || ticked) {
-            run_draw_(app);
-        }
-
-        clock_->wait_until_next_tick();
-    }
+    while (step_frame_(app)) {}
 
     run_exit_(app);
     return 0; // Success
 }
+
+#endif
 
 } // namespace Nezumi

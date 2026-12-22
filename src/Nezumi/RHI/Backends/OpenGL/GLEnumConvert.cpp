@@ -51,8 +51,13 @@ GLUploadFormat to_gl_upload_format(Format format) noexcept {
         case Format::RG8Unorm:             return { GL_RG,   GL_UNSIGNED_BYTE };
         case Format::RGBA8Unorm:           return { GL_RGBA, GL_UNSIGNED_BYTE };
         case Format::RGBA8UnormSrgb:       return { GL_RGBA, GL_UNSIGNED_BYTE };
+#if NEZUMI_RHI_GLES
+        case Format::BGRA8Unorm:           return { GL_RGBA, GL_UNSIGNED_BYTE, true };
+        case Format::BGRA8UnormSrgb:       return { GL_RGBA, GL_UNSIGNED_BYTE, true };
+#else
         case Format::BGRA8Unorm:           return { GL_BGRA, GL_UNSIGNED_BYTE };
         case Format::BGRA8UnormSrgb:       return { GL_BGRA, GL_UNSIGNED_BYTE };
+#endif
 
         case Format::R16Float:             return { GL_RED,  GL_HALF_FLOAT };
         case Format::RG16Float:            return { GL_RG,   GL_HALF_FLOAT };
@@ -82,7 +87,11 @@ GLUploadFormat to_gl_upload_format(Format format) noexcept {
 
 GLenum to_gl_texture_target(TextureType type) noexcept {
     switch (type) {
+#if NEZUMI_RHI_GLES
+        case TextureType::Texture1D:      return GL_NONE;   // no 1D textures in ES; GLDevice rejects them
+#else
         case TextureType::Texture1D:      return GL_TEXTURE_1D;
+#endif
         case TextureType::Texture2D:      return GL_TEXTURE_2D;
         case TextureType::Texture2DArray: return GL_TEXTURE_2D_ARRAY;
         case TextureType::TextureCube:    return GL_TEXTURE_CUBE_MAP;

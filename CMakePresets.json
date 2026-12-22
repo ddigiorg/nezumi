@@ -1,6 +1,10 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "base",
@@ -11,24 +15,60 @@
       "name": "debug",
       "displayName": "Debug",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
     },
     {
       "name": "release",
       "displayName": "Release",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     },
     {
       "name": "profile",
       "displayName": "Profile (optimized, symbols, frame pointers)",
       "description": "For tools/profile.sh: optimized like Release, but keeps debug symbols and frame pointers so perf can unwind stacks.",
       "inherits": "base",
-      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "condition": {
+        "type": "notEquals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
       "cacheVariables": {
-          "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-          "CMAKE_C_FLAGS": "-fno-omit-frame-pointer",
-          "CMAKE_CXX_FLAGS": "-fno-omit-frame-pointer"
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS": "-fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "web-base",
+      "hidden": true,
+      "inherits": "base",
+      "generator": "Ninja",
+      "description": "Emscripten (WebAssembly) build. Needs the EMSDK environment variable: source emsdk_env.sh first.",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "NEZUMI_BUILD_TESTS": "OFF",
+        "NEZUMI_BUILD_EXAMPLES": "ON"
+      }
+    },
+    {
+      "name": "web-debug",
+      "displayName": "Web Debug (Emscripten)",
+      "inherits": "web-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "web-release",
+      "displayName": "Web Release (Emscripten)",
+      "inherits": "web-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
       }
     }
   ],
@@ -47,6 +87,16 @@
       "name": "profile",
       "configurePreset": "profile",
       "configuration": "RelWithDebInfo"
+    },
+    {
+      "name": "web-debug",
+      "configurePreset": "web-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "web-release",
+      "configurePreset": "web-release",
+      "configuration": "Release"
     }
   ],
   "testPresets": [
@@ -54,19 +104,25 @@
       "name": "debug",
       "configurePreset": "debug",
       "configuration": "Debug",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "release",
       "configurePreset": "release",
       "configuration": "Release",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "profile",
       "configurePreset": "profile",
       "configuration": "RelWithDebInfo",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

@@ -10,7 +10,7 @@
 #include "Nezumi/RHI/Buffer/BufferHandle.hpp"
 #include "Nezumi/RHI/Buffer/BufferUsageFlags.hpp"
 #include <cstdint>   // uint64_t
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <string>    // string
 
 namespace Nezumi::RHI::GL {

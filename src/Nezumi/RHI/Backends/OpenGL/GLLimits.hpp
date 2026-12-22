@@ -6,6 +6,7 @@
 // =============================================================================
 
 #pragma once
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <cstdint> // uint32_t
 
 namespace Nezumi::RHI::GL {
@@ -14,13 +15,30 @@ namespace Nezumi::RHI::GL {
 // divisors, and explicit attribute locations in GLSL. Newer features
 // (glClipControl, KHR_debug, anisotropy, framebuffer invalidation) are
 // used through extensions when the driver has them.
+//
+// On the web the same feature set is ES 3.0 (WebGL2), minus a few desktop
+// calls that GLDevice and GLCommandEncoder work around.
+#if NEZUMI_RHI_GLES
+inline constexpr int REQUIRED_MAJOR = 3;
+inline constexpr int REQUIRED_MINOR = 0;
+#else
 inline constexpr int REQUIRED_MAJOR = 3;
 inline constexpr int REQUIRED_MINOR = 3;
+#endif
 
 inline constexpr std::uint32_t MAX_COLOR_ATTACHMENTS = 8;  // GL_MAX_COLOR_ATTACHMENTS >= 8
 inline constexpr std::uint32_t MAX_VERTEX_BUFFERS    = 16; // RHI slots; GL 3.3 binds buffers per attribute
 inline constexpr std::uint32_t MAX_BIND_GROUPS       = 4;  // RHI convention (DeviceInfo::max_bind_groups)
+
+// WebGL2 guarantees only 16 fragment texture units and 24 uniform buffer
+// bindings, which a stride of 16 per group would blow through at group 1. A
+// stride of 4 keeps all four groups inside the guaranteed limits (4 * 4 = 16
+// units); the engine's layouts use bindings 0..3.
+#if NEZUMI_RHI_GLES
+inline constexpr std::uint32_t BINDINGS_PER_GROUP    = 4;  // bindings 0..3 in each group
+#else
 inline constexpr std::uint32_t BINDINGS_PER_GROUP    = 16; // bindings 0..15 in each group
+#endif
 
 // =============================================================================
 // Binding rule for GLSL
@@ -28,7 +46,9 @@ inline constexpr std::uint32_t BINDINGS_PER_GROUP    = 16; // bindings 0..15 in 
 // OpenGL has no bind groups: each resource type has one flat range of
 // binding points. Each (group, binding) pair maps onto
 //
-//     GL binding = group * 16 + binding
+//     GL binding = group * BINDINGS_PER_GROUP + binding
+//
+// BINDINGS_PER_GROUP is 16 on desktop and 4 on the web (see above).
 //
 // GLSL 3.30 can't declare binding points (layout(binding = N) is 4.20), so
 // shaders declare plain uniforms and each BindGroupLayoutEntry carries the

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<!--
+  Nezumi web shell (used with emcc --shell-file, see nezumi_add_web_export).
+  One dependency-free file: full-window canvas, loading bar, error overlay.
+  @NEZUMI_TITLE@ is substituted by CMake; {{{ SCRIPT }}} by Emscripten.
+  Once the game starts, SDL replaces the page title with the game's window
+  title (EngineConfig::window.title).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>@NEZUMI_TITLE@</title>
+<link rel="icon" href="nezumi-logo.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #101014; color: #ddd;
+               font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  /* The canvas is sized by CSS only. SDL reads the CSS size and sets the
+     drawing-buffer size itself (pixel density aware), so do not set
+     canvas.width/height from here. */
+  #canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+            outline: none; background: #000; touch-action: none; }
+  .overlay { position: fixed; inset: 0; display: flex; flex-direction: column;
+             align-items: center; justify-content: center; text-align: center;
+             background: #101014; padding: 1em; box-sizing: border-box; }
+  .overlay[hidden] { display: none; }
+  #logo { max-width: 40vmin; max-height: 40vmin; image-rendering: pixelated; margin-bottom: 1em; }
+  #title { font-size: 1.4em; margin-bottom: .8em; }
+  #bar { width: min(360px, 70vw); height: 8px; background: #2a2a33; border-radius: 4px; overflow: hidden; }
+  #fill { width: 0; height: 100%; background: #6cc0ff; transition: width .15s; }
+  #status { margin-top: .6em; color: #9a9aa6; min-height: 1.4em; }
+  #error { background: rgba(60, 10, 10, .96); z-index: 3; }
+  #error h2 { margin: 0 0 .5em; color: #ff8080; }
+  #error pre { max-width: 90vw; max-height: 50vh; overflow: auto; text-align: left;
+               background: #00000066; padding: .8em; white-space: pre-wrap; }
+  #focus { z-index: 2; background: rgba(0, 0, 0, .55); cursor: pointer; font-size: 1.2em; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+
+<div id="loading" class="overlay">
+  <img id="logo" src="nezumi-logo.png" alt="" onerror="this.style.display='none'">
+  <div id="title">@NEZUMI_TITLE@</div>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="status">Loading...</div>
+</div>
+
+<button id="fs" title="Fullscreen" style="position:fixed;right:8px;bottom:8px;z-index:2;opacity:.5">&#x26F6;</button>
+<div id="focus" class="overlay" hidden>Click to focus</div>
+
+<div id="error" class="overlay" hidden>
+  <h2 id="error-title">Error</h2>
+  <div id="error-msg"></div>
+  <pre id="error-log"></pre>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('canvas');
+  var failed = false;
+  var logLines = [];
+
+  // ---------------------------------------------------------------- errors --
+  function showError(title, msg) {
+    if (failed) return;
+    // Emscripten reports a failed download as "404: <url>"
+    if (/^\d{3}: \S+\.(data|wasm|js)\b/.test(msg || '')) {
+      title = 'Could not download the game files';
+    }
+    failed = true;
+    $('error-title').textContent = title;
+    $('error-msg').textContent = msg || '';
+    $('error-log').textContent = logLines.slice(-30).join('\n');
+    $('error-log').style.display = logLines.length ? '' : 'none';
+    $('error').hidden = false;
+    $('loading').hidden = true;
+    $('focus').hidden = true;
+  }
+
+  // Fail early and readably when the browser has no WebGL2 at all.
+  (function () {
+    var probe = document.createElement('canvas');
+    if (!probe.getContext('webgl2')) {
+      showError('WebGL2 is not available',
+        'This game needs WebGL2. Try a current browser, enable hardware ' +
+        'acceleration, or update your graphics drivers.');
+    }
+  })();
+
+  window.addEventListener('error', function (e) {
+    showError('Unexpected error', e.message || String(e.error));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    showError('Unexpected error', String(e.reason && e.reason.message || e.reason));
+  });
+
+  // ------------------------------------------------------------- focus ------
+  var focusOverlay = $('focus');
+  function needsFocus() {
+    return document.activeElement !== canvas && !failed && $('loading').hidden;
+  }
+  function updateFocus() { focusOverlay.hidden = !needsFocus(); }
+  focusOverlay.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); canvas.focus(); updateFocus();
+  });
+  canvas.addEventListener('focus', updateFocus);
+  canvas.addEventListener('blur', function () { setTimeout(updateFocus, 0); });
+  canvas.addEventListener('pointerdown', function () { canvas.focus(); });
+  // Keep game keys (space, arrows, ...) from scrolling or navigating the page.
+  window.addEventListener('keydown', function (e) {
+    if (document.activeElement === canvas &&
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Tab'].indexOf(e.key) >= 0) {
+      e.preventDefault();
+    }
+  }, true);
+
+  $('fs').addEventListener('click', function () {
+    if (window.Module && Module.requestFullscreen) Module.requestFullscreen(false, true);
+    canvas.focus();
+  });
+
+  // --------------------------------------------------------------- loading --
+  var fill = $('fill'), statusEl = $('status');
+  function progress(frac, text) {
+    fill.style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    if (text !== undefined) statusEl.textContent = text;
+  }
+  function loaded() {
+    $('loading').hidden = true;
+    canvas.focus();
+    updateFocus();
+  }
+
+  var totalDeps = 0;
+  var lastStatus = '';
+
+  window.Module = {
+    canvas: canvas,
+    print: function (t) { console.log(t); logLines.push(t); },
+    // The engine reports unrecoverable startup failures as "Fatal error: ...".
+    // With EXIT_RUNTIME=0 main() returning is not an exit event, so surface it.
+    printErr: function (t) {
+      console.error(t); logLines.push(t);
+      if (/^Fatal error/i.test(t)) { showError('The game failed to start', t); }
+    },
+
+    // Emscripten reports "Downloading data... (12345/67890)" for the .data
+    // file, and "Running..." when startup finishes.
+    setStatus: function (text) {
+      if (!text) { return; }
+      lastStatus = text;
+      var m = /^(.+) \((\d+(?:\.\d+)?)\/(\d+)\)$/.exec(text);
+      if (m) {
+        // Weighted: the download is most of the bar; wasm compile the rest.
+        progress(0.9 * (+m[2] / +m[3]), m[1] + ' ' + Math.round(100 * +m[2] / +m[3]) + '%');
+      } else if (text === 'Running...') {
+        progress(1, 'Starting...');
+        setTimeout(loaded, 50);
+      } else {
+        statusEl.textContent = text;
+      }
+    },
+    totalDependencies: 0,
+    monitorRunDependencies: function (left) {
+      totalDeps = Math.max(totalDeps, left);
+      this.totalDependencies = totalDeps;
+      if (left === 0) { progress(0.95, 'Starting...'); }
+      else if (!/\(\d+\/\d+\)/.test(lastStatus)) {
+        progress(0.9 * (totalDeps - left) / totalDeps, 'Preparing (' + (totalDeps - left) + '/' + totalDeps + ')');
+      }
+    },
+    onAbort: function (what) {
+      showError('The game crashed', String(what));
+    },
+    onExit: function (code) {
+      if (code !== 0) showError('The game exited', 'Exit code ' + code);
+    }
+  };
+  progress(0, 'Loading...');
+})();
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

@@ -752,6 +752,7 @@ private:
 int main() {
     try {
         EngineConfig config = { .escape_exits = true };
+        config.window.title = "Nezumi: 01-renderer";
         Engine engine(config);
         RendererExample app;
         engine.run(app);

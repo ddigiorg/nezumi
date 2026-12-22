@@ -6,10 +6,11 @@
 
 #include "Nezumi/Logger/Logger.hpp"
 #include "Nezumi/RHI/Backends/OpenGL/GLEnumConvert.hpp"
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include "Nezumi/RHI/Backends/OpenGL/GLInfo.hpp"
+#include "Nezumi/RHI/Backends/OpenGL/GLShaderSource.hpp"
 #include "Nezumi/RHI/Common/FormatInfo.hpp"
 #include <algorithm>
-#include <glad/gl.h>
 #include <stdexcept>
 #include <utility>
 
@@ -45,11 +46,21 @@ void upload_buffer(GLuint id, std::uint64_t offset, std::uint64_t size, const vo
 }
 
 // Needs GL_KHR_debug (core in 4.3), which a 3.3 driver may not have. The
-// object must already exist, i.e. have been bound once after glGen*.
-void set_label(GLenum kind, GLuint id, std::string_view name) {
-    if (GLAD_GL_KHR_debug && !name.empty()) {
+// object must already exist, i.e. have been bound once after glGen*. WebGL
+// has no labels.
+void set_label([[maybe_unused]] GLenum kind, [[maybe_unused]] GLuint id,
+               [[maybe_unused]] std::string_view name) {
+#if !NEZUMI_RHI_GLES
+    if (gl_extensions().khr_debug && !name.empty()) {
         glObjectLabel(kind, id, static_cast<GLsizei>(name.size()), name.data());
     }
+#endif
+}
+
+// Swaps the red and blue bytes of every 4-byte pixel: BGRA <-> RGBA, for the
+// web, where GL_BGRA isn't an upload format.
+void swap_red_blue(std::vector<std::byte>& pixels) {
+    for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);
 }
 
 } // namespace
@@ -222,9 +233,13 @@ TextureHandle GLDevice::create(const TextureConfig& config) {
     const std::uint32_t layers = config.depth_or_layers;
     switch (config.type) {
         case TextureType::Texture1D:
+#if NEZUMI_RHI_GLES
+            return fail("1D textures don't exist in WebGL2; use a Texture2D with height 1");
+#else
             if (layers != 1)
                 return fail("a Texture1D must have depth_or_layers = 1");
             break;
+#endif
         case TextureType::Texture2D:
             if (layers != 1)
                 return fail("a Texture2D must have depth_or_layers = 1");
@@ -257,6 +272,27 @@ TextureHandle GLDevice::create(const TextureConfig& config) {
         if (bc7 && !info_.supports_bc7)                          return fail("the device has no BC7 (BPTC)");
         if (config.format == Format::BC4RUnorm && !info_.supports_bc4) return fail("the device has no BC4 (RGTC)");
     }
+
+#if NEZUMI_RHI_GLES
+    // Float formats render only with EXT_color_buffer_float, and blend with
+    // EXT_float_blend (32-bit); WebGL2 offers neither by default.
+    if (has_any(config.usage, TextureUsageFlags::ColorTarget)) {
+        switch (config.format) {
+            case Format::R16Float:
+            case Format::RG16Float:
+            case Format::RGBA16Float:
+            case Format::R32Float:
+            case Format::RG32Float:
+            case Format::RGBA32Float:
+                if (!gl_extensions().color_buffer_float)
+                    return fail("this browser can't render to floating-point formats "
+                                "(no EXT_color_buffer_float)");
+                break;
+            default:
+                break;
+        }
+    }
+#endif
 
     if (config.width > info_.max_texture_size || config.height > info_.max_texture_size) {
         return fail("larger than the device's max_texture_size");
@@ -299,8 +335,27 @@ TextureHandle GLDevice::create(const TextureConfig& config) {
     // level is allocated separately. The format and type passed with the
     // null data must still be a valid pairing for the internal format.
     const GLenum         internal = to_gl_internal_format(config.format);
-    const GLUploadFormat upload   = to_gl_upload_format(config.format);
+    [[maybe_unused]] const GLUploadFormat upload = to_gl_upload_format(config.format);
 
+#if NEZUMI_RHI_GLES
+    // ES 3.0 has immutable storage, and the web needs it: WebGL rejects the
+    // null-data glCompressedTexImage* the loop below uses for compressed
+    // formats. One call allocates every level and face.
+    const auto base_w = static_cast<GLsizei>(config.width);
+    const auto base_h = static_cast<GLsizei>(config.height);
+    const auto levels = static_cast<GLsizei>(config.mip_levels);
+    switch (config.type) {
+        case TextureType::Texture1D:    // rejected above
+        case TextureType::Texture2D:
+        case TextureType::TextureCube:
+            glTexStorage2D(texture.target, levels, internal, base_w, base_h);
+            break;
+        case TextureType::Texture2DArray:
+        case TextureType::Texture3D:
+            glTexStorage3D(texture.target, levels, internal, base_w, base_h, static_cast<GLsizei>(layers));
+            break;
+    }
+#else
     for (std::uint32_t level = 0; level < config.mip_levels; ++level) {
         const auto mip = static_cast<GLint>(level);
         const auto w   = static_cast<GLsizei>(mip_extent(config.width,  level));
@@ -343,6 +398,8 @@ TextureHandle GLDevice::create(const TextureConfig& config) {
                 break;
         }
     }
+
+#endif
 
     // Without immutable storage GL assumes a full mip chain; capping the
     // level range keeps a texture with fewer levels "complete".
@@ -492,6 +549,17 @@ void GLDevice::upload_texture_(
 
     glBindTexture(texture.target, texture.id);
 
+    // BGRA pixels on the web: swap to RGBA in a copy (see GLUploadFormat).
+    std::vector<std::byte> swapped;
+    if (upload.swap_red_blue) {
+        const std::uint64_t pitch = region.bytes_per_row ? region.bytes_per_row
+                                                         : get_row_size(texture.format, region.width);
+        const std::uint64_t bytes = pitch * region.height * region.depth_or_layers;
+        swapped.assign(data, data + bytes);
+        swap_red_blue(swapped);
+        data = swapped.data();
+    }
+
     if (is_compressed(texture.format)) {
         // resolve_region_ allows only 2D and 2D arrays, tightly packed
         const GLenum  internal = to_gl_internal_format(texture.format);
@@ -507,7 +575,9 @@ void GLDevice::upload_texture_(
 
     switch (texture.type) {
         case TextureType::Texture1D:
+#if !NEZUMI_RHI_GLES
             glTexSubImage1D(GL_TEXTURE_1D, mip, x, w, upload.format, upload.type, data);
+#endif
             break;
         case TextureType::Texture2D:
             glTexSubImage2D(GL_TEXTURE_2D, mip, x, y, w, h, upload.format, upload.type, data);
@@ -579,7 +649,14 @@ SamplerHandle GLDevice::create(const SamplerConfig& config) {
     );
 
     glSamplerParameterf(sampler.id, GL_TEXTURE_MAX_LOD, config.max_lod);
+#if NEZUMI_RHI_GLES
+    // ES has no sampler LOD bias (shaders can use texture(..., bias) instead).
+    if (config.lod_bias != 0.0f) {
+        logger_->warn("create_sampler('{}'): lod_bias isn't supported on the web; ignoring", config.name);
+    }
+#else
     glSamplerParameterf(sampler.id, GL_TEXTURE_LOD_BIAS, config.lod_bias);
+#endif
 
     if (config.max_anisotropy > 1.0f) {
         if (info_.max_sampler_anisotropy > 1.0f) {
@@ -624,8 +701,16 @@ ShaderHandle GLDevice::create(const ShaderConfig& config) {
     shader.name  = std::string(config.name);
     shader.id    = glCreateShader(stage);
 
+#if NEZUMI_RHI_GLES
+    // The shaders are GLSL 3.30; WebGL2 takes GLSL ES 3.00 (see GLShaderSource.hpp).
+    const std::string es_code = to_glsl_es300(std::string_view(
+        reinterpret_cast<const char*>(config.code.data()), config.code.size()));
+    const auto* source = reinterpret_cast<const GLchar*>(es_code.data());
+    const auto  length = static_cast<GLint>(es_code.size());
+#else
     const auto* source = reinterpret_cast<const GLchar*>(config.code.data());
     const auto  length = static_cast<GLint>(config.code.size());
+#endif
     glShaderSource(shader.id, 1, &source, &length);
     glCompileShader(shader.id);
 
@@ -702,6 +787,18 @@ RenderPipelineHandle GLDevice::create(const RenderPipelineConfig& config) {
         }
     }
 
+#if NEZUMI_RHI_GLES
+    // WebGL2 has no per-draw-buffer blend enable or color mask (that's
+    // OES_draw_buffers_indexed, which browsers don't expose), so every color
+    // target must agree on both.
+    for (const ColorTargetState& target : config.color_targets) {
+        const ColorTargetState& first = config.color_targets[0];
+        if (target.blend.enabled != first.blend.enabled || target.write_mask != first.write_mask) {
+            return fail("color targets differ in blend enable or write mask, which WebGL2 can't do");
+        }
+    }
+#endif
+
     const DepthStencilState& ds = config.depth_stencil;
 
     if (config.color_targets.empty() && ds.format == Format::Undefined) {
@@ -732,7 +829,7 @@ RenderPipelineHandle GLDevice::create(const RenderPipelineConfig& config) {
             return {};
         }
 
-        // The group index decides the GL binding points (group * 16 + binding),
+        // The group index decides the GL binding points (group * BINDINGS_PER_GROUP + binding),
         // so driver limits can only be checked here, not when the layout is made.
         for (const BindGroupLayoutEntry& entry : layout->entries) {
             const std::uint32_t point = gl_binding(group, entry.binding);
@@ -1344,7 +1441,7 @@ void GLDevice::present_() {
     // color mask is opened too, as cheap insurance against a pipeline's mask
     // on draw buffer 0 lingering; the cache is told.
     glDisable(GL_SCISSOR_TEST);
-    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    gl_set_color_mask(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     state_cache_.write_masks_changed();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);   // 0 = the window's framebuffer

@@ -32,6 +32,8 @@ Planned features and improvements include:
 
 Please see [docs/getting-started.md](docs/getting-started.md) for instructions on how to use the Nezumi Engine.
 
+See [docs/web.md](docs/web.md) for building and exporting games to the browser (WebAssembly).
+
 ## Examples
 
 - [Scrapfall](https://elchupathingy.itch.io/scrapfall)

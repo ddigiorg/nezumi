@@ -19,7 +19,7 @@
 #include "Nezumi/RHI/Sampler/SamplerFilterMode.hpp"
 #include "Nezumi/RHI/Shader/ShaderStageFlags.hpp"
 #include "Nezumi/RHI/Texture/TextureType.hpp"
-#include <glad/gl.h>
+#include "Nezumi/RHI/Backends/OpenGL/GLHeaders.hpp"
 #include <cstdint>
 
 namespace Nezumi::RHI::GL {
@@ -35,6 +35,11 @@ GLenum to_gl_internal_format(Format format) noexcept;
 struct GLUploadFormat {
     GLenum format = GL_NONE;   // channels: GL_RED, GL_RGBA, GL_BGRA, ...
     GLenum type   = GL_NONE;   // component type: GL_UNSIGNED_BYTE, GL_FLOAT, ...
+
+    // ES has no GL_BGRA upload layout. Pixels of a BGRA format are uploaded
+    // as RGBA after swapping the red and blue bytes on the CPU (the texture
+    // is stored as RGBA either way; see to_gl_internal_format).
+    bool swap_red_blue = false;
 };
 
 GLUploadFormat to_gl_upload_format(Format format) noexcept;
